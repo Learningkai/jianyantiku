@@ -1,22 +1,29 @@
-
 import { useEffect, useMemo, useState } from 'react'
 import { loadQuestionBank } from './questionBank'
 import type { ReviewQuestion } from './types'
 
 const OPTIONS = ['A', 'B', 'C', 'D', 'E', 'F']
 
-type AnswerRecord = {
-  choice: string[]
-  correct: boolean
+type Mode = 'practice' | 'exam'
+
+function formatTime(seconds: number) {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = seconds % 60
+  return `${h > 0 ? String(h).padStart(2, '0') + ':' : ''}${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
 export default function App() {
   const [questionBank, setQuestionBank] = useState<ReviewQuestion[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  
+  // App State
+  const [mode, setMode] = useState<Mode>('practice')
+  const [isSubmitted, setIsSubmitted] = useState(false)
+  const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [index, setIndex] = useState(0)
-  const [answers, setAnswers] = useState<Record<string, AnswerRecord>>({})
-  const [multiDraft, setMultiDraft] = useState<Record<string, string[]>>({})
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -31,189 +38,242 @@ export default function App() {
         setLoadError(error instanceof Error ? error.message : '题库加载失败')
         setLoading(false)
       })
-
-    return () => {
-      active = false
-    }
+    return () => { active = false }
   }, [])
 
-  const current = questionBank[index]
-  const answeredCount = Object.keys(answers).length
   const total = questionBank.length
-  const progress = total === 0 ? 0 : Math.round((answeredCount / total) * 100)
-  const completed = total > 0 && answeredCount === total
+  const current = questionBank[index]
+  const answeredCount = Object.keys(answers).filter(k => answers[k].length > 0).length
 
-  const result = useMemo(() => {
-    const correct = Object.values(answers).filter((item) => item.correct).length
-    const wrong = answeredCount - correct
-    const accuracy = answeredCount === 0 ? 0 : Math.round((correct / answeredCount) * 100)
-    return { correct, wrong, accuracy }
-  }, [answers, answeredCount])
+  // Timer
+  useEffect(() => {
+    if (loading || isSubmitted || total === 0) return
+    const timer = window.setInterval(() => setElapsedSeconds(p => p + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [loading, isSubmitted, total])
 
-  function handleChoose(option: string) {
-    if (!current) return
-    if (answers[current.id]) return
-
-    if (!current.isMultiple) {
-      const correct = current.answerSet.has(option) && current.answerSet.size === 1
-      setAnswers((prev) => ({
-        ...prev,
-        [current.id]: { choice: [option], correct }
-      }))
-      return
-    }
-
-    setMultiDraft((prev) => {
-      const selected = prev[current.id] ?? []
-      const exists = selected.includes(option)
-      const next = exists ? selected.filter((x) => x !== option) : [...selected, option].sort()
-      return {
-        ...prev,
-        [current.id]: next
+  // Keyboard navigation
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (loading || !current) return
+      const k = e.key.toUpperCase()
+      if (k === 'ARROWRIGHT') setIndex(p => Math.min(p + 1, total - 1))
+      if (k === 'ARROWLEFT') setIndex(p => Math.max(p - 1, 0))
+      // Options selection via keyboard
+      if (OPTIONS.includes(k) && !isSubmitted) {
+        handleOptionClick(k)
       }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [loading, current, total, isSubmitted, answers])
+
+  function handleOptionClick(opt: string) {
+    if (!current || isSubmitted) return
+    
+    setAnswers(prev => {
+      const currentAns = prev[current.id] || []
+      let nextAns: string[] = []
+      
+      if (current.isMultiple) {
+        if (currentAns.includes(opt)) {
+          nextAns = currentAns.filter(x => x !== opt)
+        } else {
+          nextAns = [...currentAns, opt].sort()
+        }
+      } else {
+        nextAns = [opt]
+      }
+      return { ...prev, [current.id]: nextAns }
     })
   }
 
-  function submitMultipleAnswer() {
-    if (!current || !current.isMultiple) return
-    if (answers[current.id]) return
-
-    const selected = multiDraft[current.id] ?? []
-    if (selected.length === 0) return
-    const correct = selected.length === current.answerSet.size && selected.every((x) => current.answerSet.has(x))
-    setAnswers((prev) => ({
-      ...prev,
-      [current.id]: { choice: selected, correct }
-    }))
+  function submitExam() {
+    if (window.confirm('确定要交卷并查看成绩吗？')) {
+      setIsSubmitted(true)
+      setIndex(0) // Go back to first question to review
+    }
   }
 
-  function goNext() {
-    setIndex((prev) => Math.min(prev + 1, total - 1))
+  function resetAll() {
+    if (window.confirm('确定要清空所有记录重新开始吗？')) {
+      setAnswers({})
+      setIndex(0)
+      setElapsedSeconds(0)
+      setIsSubmitted(false)
+    }
   }
 
-  function goPrev() {
-    setIndex((prev) => Math.max(prev - 1, 0))
-  }
-
-  function restartExam() {
+  function changeMode(newMode: Mode) {
+    if (Object.keys(answers).length > 0) {
+      if (!window.confirm('切换模式将清空当前答题进度，确定吗？')) return
+    }
+    setMode(newMode)
     setAnswers({})
-    setMultiDraft({})
     setIndex(0)
+    setElapsedSeconds(0)
+    setIsSubmitted(false)
   }
 
-  const currentAnswer = current ? answers[current.id] : undefined
-  const isLocked = Boolean(currentAnswer)
-  const currentDraft = current ? (multiDraft[current.id] ?? []) : []
+  // Calculate stats
+  const stats = useMemo(() => {
+    let correct = 0
+    let wrong = 0
+    let missed = 0
+    questionBank.forEach(q => {
+      const ans = answers[q.id] || []
+      if (ans.length === 0) {
+        missed++
+        return
+      }
+      const isCorrect = ans.length === q.answerSet.size && ans.every(x => q.answerSet.has(x))
+      if (isCorrect) correct++
+      else wrong++
+    })
+    const accuracy = (correct + wrong) > 0 ? Math.round((correct / (correct + wrong)) * 100) : 0
+    return { correct, wrong, missed, accuracy }
+  }, [answers, questionBank])
+
+  if (loading) return <div className="full-center">题库加载中...</div>
+  if (loadError) return <div className="full-center text-danger">{loadError}</div>
+
+  const currentAns = current ? (answers[current.id] || []) : []
+  // In practice mode, if it's single choice, we consider it "answered" the moment it's clicked.
+  // Wait, practice mode immediate feedback logic:
+  // If user has selected something, show feedback. Multiple choice shows feedback instantly too?
+  // Let's show feedback dynamically in practice mode whenever there is a selection.
+  const showFeedback = isSubmitted || (mode === 'practice' && currentAns.length > 0)
+  
+  const isCurrentCorrect = current && currentAns.length === current.answerSet.size && currentAns.every(x => current.answerSet.has(x))
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div>
-          <h1>题库刷题系统</h1>
-          <p>响应式在线答题 · 即时反馈 · 完成统计</p>
+    <div className="layout">
+      {/* Sidebar Navigation */}
+      <aside className="sidebar">
+        <div className="sidebar-header">
+          <h1 className="brand-title">Smart Exam Pro</h1>
+          <div className="mode-toggle">
+            <button className={mode === 'practice' ? 'active' : ''} onClick={() => changeMode('practice')}>练习模式</button>
+            <button className={mode === 'exam' ? 'active' : ''} onClick={() => changeMode('exam')}>考试模式</button>
+          </div>
         </div>
-        <div className="chip">已答 {answeredCount} / {total}</div>
-      </header>
 
-      {!loading && !loadError && total > 0 && (
-        <section className="card progress-card">
-          <div className="progress-head">
-            <span>作答进度</span>
-            <strong>{progress}%</strong>
+        <div className="sidebar-stats">
+          <div className="stat-timer">
+            <span className="icon">⏱</span> {formatTime(elapsedSeconds)}
           </div>
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${progress}%` }} />
-          </div>
-          {!completed && (
-            <small>当前第 {index + 1} 题，共 {total} 题</small>
+          <div className="stat-progress">进度: {answeredCount} / {total}</div>
+        </div>
+
+        <div className="sidebar-grid">
+          {questionBank.map((q, i) => {
+            const ans = answers[q.id] || []
+            const hasAns = ans.length > 0
+            const isCorrect = ans.length === q.answerSet.size && ans.every(x => q.answerSet.has(x))
+            
+            let statusClass = 'unanswered'
+            if (isSubmitted || (mode === 'practice' && hasAns)) {
+              statusClass = hasAns ? (isCorrect ? 'correct' : 'wrong') : 'missed'
+            } else if (hasAns) {
+              statusClass = 'answered'
+            }
+
+            return (
+              <button
+                key={q.id}
+                className={`grid-item ${statusClass} ${i === index ? 'current' : ''}`}
+                onClick={() => setIndex(i)}
+              >
+                {i + 1}
+              </button>
+            )
+          })}
+        </div>
+        
+        <div className="sidebar-footer">
+          {!isSubmitted && mode === 'exam' && (
+            <button className="btn-primary full-width" onClick={submitExam}>交卷并查看成绩</button>
           )}
-        </section>
-      )}
-
-      {loading && <section className="card empty">题库加载中，请稍候...</section>}
-      {loadError && <section className="card empty">{loadError}</section>}
-
-      {!loading && !loadError && completed && (
-        <section className="card result-card">
-          <h2>答题完成</h2>
-          <p>你已完成全部题目，以下是本次成绩统计：</p>
-          <div className="stats-grid">
-            <div className="card"><span>总题数</span><strong>{total}</strong></div>
-            <div className="card"><span>答对</span><strong>{result.correct}</strong></div>
-            <div className="card"><span>答错</span><strong>{result.wrong}</strong></div>
-            <div className="card"><span>正确率</span><strong>{result.accuracy}%</strong></div>
-          </div>
-          <div className="result-actions">
-            <button onClick={restartExam}>重新开始</button>
-          </div>
-        </section>
-      )}
-
-      {!loading && !loadError && !completed && current && (
-        <section className="question card">
-          <div className="question-head">
-            <div>
-              <h2>第 {current.order} 题</h2>
-              <small>页面 {current.page}</small>
-            </div>
-            <div className="question-meta">
-              {current.isMultiple ? '多选题' : '单选题'} · 
-              题号 {index + 1} / {total}
-            </div>
-          </div>
-
-          {current.image && (
-            <div className="image-wrap">
-              <img src={current.image} alt={`第${current.order}题`} />
+          {isSubmitted && (
+            <div className="result-brief">
+              <div className="score-row">得分：<strong>{stats.correct}</strong> / {total}</div>
+              <div className="score-row">正确率：{stats.accuracy}%</div>
             </div>
           )}
+          <button className="btn-ghost full-width mt-2" onClick={resetAll}>重新开始</button>
+        </div>
+      </aside>
 
-          <div className="options-grid">
-            {OPTIONS.map((option) => {
-              const selected = current.isMultiple
-                ? (isLocked ? currentAnswer?.choice.includes(option) : currentDraft.includes(option))
-                : currentAnswer?.choice.includes(option)
-              return (
-                <button
-                  key={option}
-                  className={selected ? 'option selected' : 'option'}
-                  disabled={isLocked}
-                  onClick={() => handleChoose(option)}
-                >
-                  {option}
-                </button>
-              )
-            })}
+      {/* Main Content Area */}
+      <main className="main-area">
+        <header className="main-header">
+          <div className="q-meta">
+            <span className="q-badge">{current?.isMultiple ? '多选题' : '单选题'}</span>
+            <span className="q-page">所在页: {current?.page}</span>
           </div>
+          <div className="q-nav">
+             <button onClick={() => setIndex(p=>Math.max(0, p-1))} disabled={index===0}>上一题</button>
+             <button onClick={() => setIndex(p=>Math.min(total-1, p+1))} disabled={index===total-1} className="btn-primary">下一题</button>
+          </div>
+        </header>
 
-          <div className="answer-panel">
-            {!currentAnswer && !current.isMultiple && <div>请选择一个选项，系统将立即显示对错与正确答案。</div>}
-            {!currentAnswer && current.isMultiple && <div>请选择多个选项后点击“提交答案”，提交后不可更改。</div>}
-            {currentAnswer && (
-              <>
-                <div>你的答案：{currentAnswer.choice.join('、')}</div>
-                <div>
-                  标准答案：{[...current.answerSet].join('、')}
-                  <span className={currentAnswer.correct ? 'ok' : 'bad'}>
-                    {currentAnswer.correct ? '（回答正确）' : '（回答错误）'}
-                  </span>
+        <div className="main-scroll">
+          {current && (
+            <div className="question-card">
+              <h2 className="q-title">第 {index + 1} 题</h2>
+              
+              {current.image && (
+                <div className="q-image">
+                  <img src={current.image} alt={`Question ${index+1}`} />
                 </div>
-              </>
-            )}
-          </div>
+              )}
 
-          {!isLocked && current.isMultiple && (
-            <div className="submit-row">
-              <button onClick={submitMultipleAnswer} disabled={currentDraft.length === 0}>提交答案</button>
+              <div className="q-options">
+                {OPTIONS.map(opt => {
+                  const isSelected = currentAns.includes(opt)
+                  const isStandard = current.answerSet.has(opt)
+                  
+                  let optClass = 'option-btn'
+                  if (isSelected) optClass += ' selected'
+                  
+                  // Show correct/wrong visualization
+                  if (showFeedback) {
+                    if (isStandard) optClass += ' highlight-correct'
+                    else if (isSelected && !isStandard) optClass += ' highlight-wrong'
+                  }
+
+                  return (
+                    <button
+                      key={opt}
+                      className={optClass}
+                      onClick={() => handleOptionClick(opt)}
+                      disabled={isSubmitted}
+                    >
+                      <span className="opt-letter">{opt}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {showFeedback && (
+                <div className={`feedback-panel ${isCurrentCorrect ? 'panel-correct' : 'panel-wrong'}`}>
+                  <div className="fb-row">
+                    <span>标准答案：<strong>{[...current.answerSet].join('、')}</strong></span>
+                    {currentAns.length > 0 && (
+                      <span className="fb-status">
+                        {isCurrentCorrect ? '✅ 回答正确' : '❌ 回答错误'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="fb-row">
+                    你的作答：{currentAns.length > 0 ? currentAns.join('、') : '未作答'}
+                  </div>
+                </div>
+              )}
             </div>
           )}
-
-          <div className="question-actions">
-            <button className="ghost" onClick={goPrev} disabled={index === 0}>上一题</button>
-            <button onClick={goNext} disabled={index === total - 1}>下一题</button>
-          </div>
-        </section>
-      )}
+        </div>
+      </main>
     </div>
   )
 }
