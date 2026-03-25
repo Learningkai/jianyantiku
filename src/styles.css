@@ -107,6 +107,43 @@ body {
   font-weight: 700;
 }
 
+.progress-card {
+  display: grid;
+  gap: 10px;
+}
+
+.progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.progress-head strong {
+  color: var(--text);
+  font-size: 18px;
+}
+
+.progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #e8edf5;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #1d4ed8 0%, #3b82f6 100%);
+  transition: width 0.2s ease;
+}
+
+.progress-card small {
+  color: var(--muted);
+}
+
 .toolbar {
   display: grid;
   grid-template-columns: 1.2fr 1.2fr 1fr;
@@ -168,6 +205,13 @@ button:hover {
 
 button:active {
   transform: translateY(0);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+  transform: none;
+  box-shadow: none;
 }
 
 button.ghost {
@@ -284,6 +328,31 @@ button.danger {
   justify-content: flex-end;
 }
 
+.submit-row {
+  margin-top: 14px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.result-card {
+  display: grid;
+  gap: 14px;
+}
+
+.result-card h2 {
+  margin: 0;
+}
+
+.result-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.result-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .footer-tip {
   color: var(--muted);
   text-align: center;
@@ -307,5 +376,17 @@ button.danger {
 
   .options-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .result-actions,
+  .submit-row,
+  .question-actions {
+    justify-content: stretch;
+  }
+
+  .result-actions button,
+  .submit-row button,
+  .question-actions button {
+    flex: 1;
   }
 }
